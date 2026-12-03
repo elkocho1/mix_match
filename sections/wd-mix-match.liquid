@@ -1,0 +1,1391 @@
+{%- comment -%}
+  wd-mix-match · Universal Section (see UNIVERSAL-SECTIONS-REGELWERK.md, MIX-MATCH-KONZEPT.md)
+  Header with tier bar and "So funktioniert's" dialog, filter bar, product groups (one collection per
+  block) with cards, sticky bar. Behaviour (counters, variants, filter, sort, search, sticky bar) lives in
+  assets/wd-mix-match.js; each card hands its product and variant data over as JSON.
+  The discount itself comes from automatic discounts in the Shopify admin; the tiers here are display only.
+  Colours: 6 pickers, dependent colours are derived here (color_mix / color_contrast) and handed to the
+  CSS as --wd-mm-* variables on the root, the tier or the card.
+{%- endcomment -%}
+
+{{ 'wd-mix-match.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'wd-cart.js' | asset_url }}" defer="defer"></script>
+<script src="{{ 'wd-mix-match.js' | asset_url }}" defer="defer"></script>
+
+{%- liquid
+  assign s = section.settings
+  assign uid = 'wd-mix-match-' | append: section.id
+
+  comment
+    Texts come from the block "Texte" (limit 1), whose fields carry the same defaults (visible in the
+    editor, translatable). The values below are only the fallback for a missing block or an emptied field.
+  endcomment
+  assign texts_block = nil
+  for block in section.blocks
+    if block.type == 'texts'
+      assign texts_block = block
+      break
+    endif
+  endfor
+  assign tb = texts_block.settings
+  assign t_tier_qty = tb.text_tier_qty | default: '[anzahl] Artikel'
+  assign t_count = tb.text_count | default: '[anzahl] Sorten'
+  assign t_all = tb.text_all | default: 'Alle'
+  assign t_groups = tb.text_groups | default: 'Sorten filtern'
+  assign t_search = tb.text_search | default: 'Sorte suchen'
+  assign t_sort = tb.text_sort | default: 'Sortieren'
+  assign t_sort_recommended = tb.text_sort_recommended | default: 'Empfohlen'
+  assign t_sort_price_asc = tb.text_sort_price_asc | default: 'Preis aufsteigend'
+  assign t_sort_price_desc = tb.text_sort_price_desc | default: 'Preis absteigend'
+  assign t_sort_name = tb.text_sort_name | default: 'Name A–Z'
+  assign t_sort_rating = tb.text_sort_rating | default: 'Beste Bewertung'
+  assign t_no_results = tb.text_no_results | default: 'Keine Sorten gefunden.'
+  assign t_per_portion = tb.text_per_portion | default: '[preis] pro Portion'
+  assign t_variant = tb.text_variant | default: 'Variante'
+  assign t_sold_out = tb.text_sold_out | default: 'Ausverkauft'
+  assign t_rating = tb.text_rating | default: 'Bewertung: [wert] von [max]'
+  assign t_quantity = tb.text_quantity | default: 'Menge'
+  assign t_decrease = tb.text_decrease | default: 'Menge verringern'
+  assign t_increase = tb.text_increase | default: 'Menge erhöhen'
+  assign t_close = tb.text_close | default: 'Schließen'
+  assign t_progress = tb.text_progress | default: 'Noch [anzahl] bis [stufe]'
+  assign t_max = tb.text_max | default: 'Du hast den maximalen Rabatt erreicht!'
+  assign t_selection = tb.text_selection | default: 'Deine Auswahl'
+  assign t_remove = tb.text_remove | default: 'Entfernen'
+  assign t_total = tb.text_total | default: 'Summe'
+  assign t_add = tb.text_add | default: 'In den Warenkorb'
+  assign t_active = tb.text_active | default: '[stufe] aktiv'
+  assign t_error = tb.text_error | default: 'Das hat nicht geklappt. Bitte versuche es noch einmal.'
+
+  comment
+    Colours. Text on accent, on each card and on each tier segment = dark or light, whichever has more
+    contrast. Track, lines and segment shades are mixes.
+  endcomment
+  assign c_dark = s.color_text | default: '#1A1A1A'
+  assign c_light = s.color_light | default: '#FFFFFF'
+  assign c_accent = s.color_accent | default: '#1F4D3F'
+  assign c_card = s.color_card | default: '#F2EEE6'
+  assign c_stars = s.color_stars | default: '#B7791F'
+
+  assign on_accent = c_light
+  assign k_dark = c_accent | color_contrast: c_dark
+  assign k_light = c_accent | color_contrast: c_light
+  if k_dark > k_light
+    assign on_accent = c_dark
+  endif
+
+  assign c_track = c_dark | color_mix: c_light, 15
+  assign c_line = c_dark | color_mix: c_light, 60
+
+  comment
+    Reached tier (line style, mini bar) in the accent colour only if it stands out from the empty
+    track (3:1), else dark.
+  endcomment
+  assign c_reached = c_accent
+  assign k_reached = c_accent | color_contrast: c_track
+  if k_reached < 3
+    assign c_reached = c_dark
+  endif
+
+  comment
+    Labels in the reached segments of the mini bar: dark or light, whichever has more contrast.
+  endcomment
+  assign on_reached = c_light
+  assign k_dark = c_reached | color_contrast: c_dark
+  assign k_light = c_reached | color_contrast: c_light
+  if k_dark > k_light
+    assign on_reached = c_dark
+  endif
+
+  assign radius_button = s.radius_buttons | append: 'px'
+  if s.radius_buttons >= 30
+    assign radius_button = '999px'
+  endif
+
+  assign ratio = '1 / 1'
+  if s.image_ratio == 'portrait'
+    assign ratio = '4 / 5'
+  endif
+
+  comment
+    Grid: mobile always 2 columns, tablet at most 3, desktop from the setting. Cards never grow beyond
+    the maximum card width.
+  endcomment
+  assign cols_d = s.columns_desktop | default: 4
+  assign cols_t = cols_d
+  if cols_t > 3
+    assign cols_t = 3
+  endif
+  assign card_max = s.card_max_width | default: 320
+  assign img_sizes = '(min-width: 990px) min(' | append: card_max | append: 'px, calc(100vw / ' | append: cols_d | append: ')), (min-width: 750px) min(' | append: card_max | append: 'px, calc(100vw / ' | append: cols_t | append: ')), calc(50vw - 24px)'
+
+  assign heading_tag = s.heading_tag | default: 'h2'
+  case heading_tag
+    when 'h3'
+      assign group_tag = 'h4'
+      assign card_tag = 'h5'
+    when 'h4'
+      assign group_tag = 'h5'
+      assign card_tag = 'h6'
+    when 'p'
+      assign group_tag = 'h2'
+      assign card_tag = 'h3'
+    else
+      assign group_tag = 'h3'
+      assign card_tag = 'h4'
+  endcase
+
+  assign decimal_sep = ','
+  assign locale_lang = request.locale.iso_code | slice: 0, 2
+  if locale_lang == 'en'
+    assign decimal_sep = '.'
+  endif
+
+  comment
+    Tiers sorted by minimum quantity, whatever the block order: key = (1000 + qty)-(block index),
+    so a plain string sort is numeric. Tiers with quantity 0 are ignored.
+  endcomment
+  assign tier_keys = ''
+  for block in section.blocks
+    if block.type == 'tier' and block.settings.min_qty > 0
+      assign tier_key = block.settings.min_qty | plus: 1000 | append: '-' | append: forloop.index0
+      assign tier_keys = tier_keys | append: tier_key | append: ','
+    endif
+  endfor
+  assign tier_keys = tier_keys | split: ',' | sort
+  assign tier_span = tier_keys.size | minus: 1 | at_least: 1
+  assign tier_style = s.tier_style | default: 'pill'
+
+  comment
+    Groups. "Visible" = collection with products; only those appear on the storefront and as pills.
+    The rating sort option is only offered when at least one shown product has a rating.
+  endcomment
+  assign group_blocks = section.blocks | where: 'type', 'group'
+  assign visible_groups = 0
+  assign has_rating = false
+  for block in group_blocks
+    if block.settings.collection != blank and block.settings.collection.products_count > 0
+      assign visible_groups = visible_groups | plus: 1
+      unless has_rating
+        for product in block.settings.collection.products limit: block.settings.limit
+          if product.metafields.reviews.rating != blank
+            assign has_rating = true
+            break
+          endif
+        endfor
+      endunless
+    endif
+  endfor
+
+  assign has_how = false
+  if s.how_text != blank
+    if s.step_1_title != blank or s.step_1_text != blank or s.step_2_title != blank or s.step_2_text != blank or s.step_3_title != blank or s.step_3_text != blank
+      assign has_how = true
+    endif
+  endif
+
+  assign root_classes = 'wd-mix-match wd-mix-match--tiers-' | append: tier_style
+  if s.width == 'full'
+    assign root_classes = root_classes | append: ' wd-mix-match--full'
+  endif
+  if s.grid_align == 'center'
+    assign root_classes = root_classes | append: ' wd-mix-match--center'
+  endif
+  if s.heading_font_mode == 'custom'
+    assign root_classes = root_classes | append: ' wd-mix-match--heading-custom'
+  endif
+  if s.body_font_mode == 'custom'
+    assign root_classes = root_classes | append: ' wd-mix-match--body-custom'
+  endif
+
+  assign first_image_eager = false
+  if section.index <= 2
+    assign first_image_eager = true
+  endif
+-%}
+
+{%- if s.heading_font_mode == 'custom' or s.body_font_mode == 'custom' -%}
+  {%- style -%}
+    {%- if s.heading_font_mode == 'custom' -%}{{ s.heading_font | font_face: font_display: 'swap' }}{%- endif -%}
+    {%- if s.body_font_mode == 'custom' -%}{{ s.body_font | font_face: font_display: 'swap' }}{%- endif -%}
+  {%- endstyle -%}
+{%- endif -%}
+
+<wd-mix-match
+  class="{{ root_classes }}"
+  id="{{ uid }}"
+  data-section-id="{{ section.id }}"
+  data-after-add="{{ s.after_add | default: 'drawer' }}"
+  data-money-format="{{ shop.money_format | escape }}"
+  data-text-active="{{ t_active | escape }}"
+  data-text-error="{{ t_error | escape }}"
+  data-text-progress="{{ t_progress | escape }}"
+  data-text-max="{{ t_max | escape }}"
+  data-text-tier-qty="{{ t_tier_qty | escape }}"
+  data-text-count="{{ t_count | escape }}"
+  data-text-per-portion="{{ t_per_portion | escape }}"
+  data-text-remove="{{ t_remove | escape }}"
+  data-text-quantity="{{ t_quantity | escape }}"
+  data-text-decrease="{{ t_decrease | escape }}"
+  data-text-increase="{{ t_increase | escape }}"
+  style="
+    --wd-mm-dark: {{ c_dark }}; --wd-mm-light: {{ c_light }}; --wd-mm-accent: {{ c_accent }}; --wd-mm-on-accent: {{ on_accent }};
+    --wd-mm-card: {{ c_card }}; --wd-mm-stars: {{ c_stars }}; --wd-mm-track: {{ c_track }}; --wd-mm-line: {{ c_line }}; --wd-mm-reached: {{ c_reached }}; --wd-mm-on-reached: {{ on_reached }};
+    --wd-mm-radius-card: {{ s.radius_cards }}px; --wd-mm-radius-button: {{ radius_button }}; --wd-mm-ratio: {{ ratio }};
+    --wd-mm-cols-d: {{ cols_d }}; --wd-mm-cols-t: {{ cols_t }}; --wd-mm-card-max: {{ card_max }}px;
+    --wd-mm-pt: {{ s.padding_top }}px; --wd-mm-pb: {{ s.padding_bottom }}px;
+    {%- if s.color_text != blank %} --wd-mm-text: {{ s.color_text }};{% endif -%}
+    {%- if s.color_bg != blank %} --wd-mm-bg: {{ s.color_bg }};{% endif -%}
+    {%- if s.heading_font_mode == 'custom' %} --wd-mm-font-heading: {{ s.heading_font.family }}, {{ s.heading_font.fallback_families }}; --wd-mm-font-heading-weight: {{ s.heading_font.weight }}; --wd-mm-font-heading-style: {{ s.heading_font.style }};{% endif -%}
+    {%- if s.body_font_mode == 'custom' %} --wd-mm-font-body: {{ s.body_font.family }}, {{ s.body_font.fallback_families }}; --wd-mm-font-body-weight: {{ s.body_font.weight }}; --wd-mm-font-body-style: {{ s.body_font.style }};{% endif -%}
+  "
+>
+  <svg class="wd-mix-match__sprite" aria-hidden="true" focusable="false">
+    <symbol id="{{ uid }}-star" viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></symbol>
+    <symbol id="{{ uid }}-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="{{ uid }}-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="{{ uid }}-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
+    <symbol id="{{ uid }}-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <div class="wd-mix-match__inner" data-inner>
+    {%- if request.design_mode -%}
+      {%- if texts_block -%}
+        <span class="wd-mix-match__editor-anchor" data-texts hidden {{ texts_block.shopify_attributes }}></span>
+      {%- endif -%}
+      {%- if tier_keys.size == 0 -%}
+        <p class="wd-mix-match__editor-note">
+          Noch keine Rabattstufen. Lege Blöcke „Rabattstufe“ an, passend zu den automatischen Rabatten im Shopify-Admin.
+        </p>
+      {%- endif -%}
+      {%- if group_blocks.size == 0 -%}
+        <p class="wd-mix-match__editor-note">
+          Noch keine Produktgruppe. Lege einen Block „Produktgruppe“ an und wähle eine Kollektion.
+        </p>
+      {%- endif -%}
+    {%- endif -%}
+
+    {%- comment -%} 1 · Header {%- endcomment -%}
+    <div class="wd-mix-match__header">
+      {%- if s.title != blank -%}
+        <{{ heading_tag }} class="wd-mix-match__title" id="{{ uid }}-title">{{ s.title | escape }}</{{ heading_tag }}>
+      {%- endif -%}
+      {%- if s.subtitle != blank -%}
+        <p class="wd-mix-match__subtitle">{{ s.subtitle | escape }}</p>
+      {%- endif -%}
+
+      {%- if tier_keys.size > 0 -%}
+        <ol class="wd-mix-match__tiers" role="list" style="--wd-mm-tier-count: {{ tier_keys.size }};" data-tiers>
+          {%- for tier_key in tier_keys -%}
+            {%- liquid
+              assign tier_index = tier_key | split: '-' | last | plus: 0
+              assign tier = section.blocks[tier_index]
+              assign tier_label = tier.settings.label | strip
+              if tier_label == blank
+                assign tier_label = tier.settings.discount | append: ' %'
+              endif
+              assign tier_qty = t_tier_qty | replace: '[anzahl]', tier.settings.min_qty
+
+              comment
+                Pill style: segments shaded from light to stronger (14 % to 38 % accent), text by contrast.
+              endcomment
+              assign seg_weight = forloop.index0 | times: 24 | divided_by: tier_span | plus: 14
+              assign seg_bg = c_accent | color_mix: c_light, seg_weight
+              assign seg_text = c_dark
+              assign k_dark = seg_bg | color_contrast: c_dark
+              assign k_light = seg_bg | color_contrast: c_light
+              if k_light > k_dark
+                assign seg_text = c_light
+              endif
+            -%}
+            <li
+              class="wd-mix-match__tier"
+              data-tier
+              data-min="{{ tier.settings.min_qty }}"
+              data-discount="{{ tier.settings.discount }}"
+              data-label="{{ tier_label | escape }}"
+              style="--wd-mm-seg-bg: {{ seg_bg }}; --wd-mm-seg-text: {{ seg_text }};"
+              {{ tier.shopify_attributes }}
+            >
+              <span class="wd-mix-match__tier-seg">
+                <svg class="wd-mix-match__tier-check" aria-hidden="true" focusable="false"><use href="#{{ uid }}-check"/></svg>
+                <span class="wd-mix-match__tier-label">{{ tier_label | escape }}</span>
+              </span>
+              <span class="wd-mix-match__tier-qty">{{ tier_qty | escape }}</span>
+            </li>
+          {%- endfor -%}
+        </ol>
+      {%- endif -%}
+
+      {%- if has_how -%}
+        <button
+          type="button"
+          class="wd-mix-match__how"
+          aria-haspopup="dialog"
+          command="show-modal"
+          commandfor="{{ uid }}-how"
+          data-how-open
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.8v.2"/></svg>
+          <span>{{ s.how_text | escape }}</span>
+        </button>
+      {%- endif -%}
+    </div>
+
+    {%- if has_how -%}
+      <dialog class="wd-mix-match__dialog" id="{{ uid }}-how" aria-labelledby="{{ uid }}-how-title" closedby="any" data-how>
+        <div class="wd-mix-match__dialog-panel">
+          <div class="wd-mix-match__dialog-head">
+            <h2 class="wd-mix-match__dialog-title" id="{{ uid }}-how-title">{{ s.how_text | escape }}</h2>
+            <button
+              type="button"
+              class="wd-mix-match__close"
+              aria-label="{{ t_close | escape }}"
+              command="close"
+              commandfor="{{ uid }}-how"
+              data-how-close
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <ol class="wd-mix-match__steps" role="list">
+            {%- for i in (1..3) -%}
+              {%- liquid
+                assign step_title_key = 'step_' | append: i | append: '_title'
+                assign step_text_key = 'step_' | append: i | append: '_text'
+                assign step_title = s[step_title_key]
+                assign step_text = s[step_text_key]
+              -%}
+              {%- if step_title != blank or step_text != blank -%}
+                <li class="wd-mix-match__step">
+                  <span class="wd-mix-match__step-number" aria-hidden="true">{{ i }}</span>
+                  <div class="wd-mix-match__step-body">
+                    {%- if step_title != blank -%}
+                      <h3 class="wd-mix-match__step-title">{{ step_title | escape }}</h3>
+                    {%- endif -%}
+                    {%- if step_text != blank -%}
+                      <p class="wd-mix-match__step-text">{{ step_text | escape | newline_to_br }}</p>
+                    {%- endif -%}
+                  </div>
+                </li>
+              {%- endif -%}
+            {%- endfor -%}
+          </ol>
+        </div>
+      </dialog>
+    {%- endif -%}
+
+    {%- comment -%} 2 · Filter bar {%- endcomment -%}
+    {%- if visible_groups > 0 or request.design_mode and group_blocks.size > 0 -%}
+      <div class="wd-mix-match__filters" data-filters>
+        {%- if visible_groups > 1 -%}
+          <div class="wd-mix-match__pills" role="group" aria-label="{{ t_groups | escape }}">
+            <button type="button" class="wd-mix-match__pill" aria-pressed="true" data-filter="all">
+              {{- t_all | escape -}}
+            </button>
+            {%- for block in group_blocks -%}
+              {%- liquid
+                assign g_collection = block.settings.collection
+                if g_collection == blank or g_collection.products_count == 0
+                  continue
+                endif
+                assign g_heading = block.settings.heading | strip | default: g_collection.title
+              -%}
+              <button
+                type="button"
+                class="wd-mix-match__pill"
+                aria-pressed="false"
+                data-filter="{{ block.id }}"
+              >
+                {{- g_heading | escape -}}
+              </button>
+            {%- endfor -%}
+          </div>
+        {%- endif -%}
+
+        <div class="wd-mix-match__tools">
+          <div class="wd-mix-match__search">
+            <label class="wd-mix-match__sr" for="{{ uid }}-search">{{ t_search | escape }}</label>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+            <input
+              class="wd-mix-match__search-input"
+              type="search"
+              id="{{ uid }}-search"
+              placeholder="{{ t_search | escape }}"
+              autocomplete="off"
+              aria-controls="{{ uid }}-groups"
+              data-search
+            >
+          </div>
+          <div class="wd-mix-match__select">
+            <label class="wd-mix-match__sr" for="{{ uid }}-sort">{{ t_sort | escape }}</label>
+            <select class="wd-mix-match__select-input" id="{{ uid }}-sort" aria-controls="{{ uid }}-groups" data-sort>
+              <option value="recommended" selected>{{ t_sort_recommended | escape }}</option>
+              <option value="price-asc">{{ t_sort_price_asc | escape }}</option>
+              <option value="price-desc">{{ t_sort_price_desc | escape }}</option>
+              <option value="name">{{ t_sort_name | escape }}</option>
+              {%- if has_rating -%}
+                <option value="rating">{{ t_sort_rating | escape }}</option>
+              {%- endif -%}
+            </select>
+          </div>
+        </div>
+      </div>
+    {%- endif -%}
+
+    {%- comment -%} 3 · Product groups {%- endcomment -%}
+    <div class="wd-mix-match__groups" id="{{ uid }}-groups" data-groups>
+      {%- for block in group_blocks -%}
+        {%- liquid
+          assign g = block.settings
+          assign g_collection = g.collection
+          assign g_state = 'ok'
+          if g_collection == blank
+            assign g_state = 'no-collection'
+          elsif g_collection.products_count == 0
+            assign g_state = 'empty'
+          endif
+
+          if g_state != 'ok' and request.design_mode == false
+            continue
+          endif
+
+          assign g_limit = g.limit | default: 24
+          assign g_heading = g.heading | strip
+          if g_heading == blank and g_collection != blank
+            assign g_heading = g_collection.title
+          endif
+
+          assign g_shown = 0
+          if g_state == 'ok'
+            assign g_shown = g_collection.products.size
+            if g_shown > g_limit
+              assign g_shown = g_limit
+            endif
+          endif
+          assign g_id = uid | append: '-' | append: block.id
+        -%}
+        <section
+          class="wd-mix-match__group"
+          id="{{ g_id }}"
+          data-group="{{ block.id }}"
+          {% if g_heading != blank %}aria-labelledby="{{ g_id }}-title"{% endif %}
+          {{ block.shopify_attributes }}
+        >
+          {%- if g_heading != blank or g_state == 'ok' -%}
+            <div class="wd-mix-match__group-head">
+              {%- if g_heading != blank -%}
+                <{{ group_tag }} class="wd-mix-match__group-title" id="{{ g_id }}-title">{{ g_heading | escape }}</{{ group_tag }}>
+              {%- endif -%}
+              {%- if g_state == 'ok' -%}
+                <p class="wd-mix-match__group-count" data-group-count>{{ t_count | replace: '[anzahl]', g_shown | escape }}</p>
+              {%- endif -%}
+            </div>
+          {%- endif -%}
+
+          {%- if g_state == 'no-collection' -%}
+            <p class="wd-mix-match__editor-note">
+              Produktgruppe: Bitte eine Kollektion wählen. Bis dahin siehst du Platzhalter, im Shop bleibt die Gruppe ausgeblendet.
+            </p>
+            <ul class="wd-mix-match__grid" role="list">
+              {%- for i in (1..4) -%}
+                <li class="wd-mix-match__item">
+                  <article class="wd-mix-match__card" style="--wd-mm-card-bg: {{ c_card }};">
+                    <div class="wd-mix-match__media">
+                      {%- assign placeholder_name = 'product-' | append: i -%}
+                      {{ placeholder_name | placeholder_svg_tag: 'wd-mix-match__placeholder' }}
+                    </div>
+                    <div class="wd-mix-match__body">
+                      <{{ card_tag }} class="wd-mix-match__card-title">Beispielprodukt {{ i }}</{{ card_tag }}>
+                      <p class="wd-mix-match__price"><span class="wd-mix-match__price-current">{{ 299 | money }}</span></p>
+                    </div>
+                  </article>
+                </li>
+              {%- endfor -%}
+            </ul>
+          {%- elsif g_state == 'empty' -%}
+            <p class="wd-mix-match__editor-note">
+              Die Kollektion „{{ g_collection.title | escape }}“ enthält keine Produkte. Im Shop bleibt diese Gruppe ausgeblendet.
+            </p>
+          {%- else -%}
+            <ul class="wd-mix-match__grid" role="list" data-grid>
+              {%- for product in g_collection.products limit: g_limit -%}
+                {%- liquid
+                  assign variant = product.selected_or_first_available_variant
+                  assign card_id = g_id | append: '-' | append: product.id
+
+                  assign card_bg = c_card
+                  assign mm_color = product.metafields.custom.mm_farbe.value
+                  if mm_color != blank
+                    assign card_bg = mm_color
+                  endif
+                  assign card_text = c_dark
+                  assign k_dark = card_bg | color_contrast: c_dark
+                  assign k_light = card_bg | color_contrast: c_light
+                  if k_light > k_dark
+                    assign card_text = c_light
+                  endif
+
+                  assign rating = product.metafields.reviews.rating.value
+                  assign rating_value = ''
+                  if rating != blank and rating.scale_max > 0
+                    assign rating_value = rating.rating | times: 1.0
+                    assign rating_pct = rating_value | divided_by: rating.scale_max | times: 100 | round: 1
+                    assign rating_label = rating_value | round: 1 | append: ''
+                    if decimal_sep != '.'
+                      assign rating_label = rating_label | replace: '.', decimal_sep
+                    endif
+                    assign rating_max_label = rating.scale_max | round: 1 | append: '' | remove: '.0'
+                  endif
+                  assign rating_count = product.metafields.reviews.rating_count.value
+
+                  assign portions = product.metafields.custom.portionen.value | plus: 0
+
+                  assign image = product.featured_media.preview_image
+                  assign image_alt = image.alt | default: product.title
+                  assign loading = 'lazy'
+                  assign priority = 'auto'
+                  if first_image_eager
+                    assign loading = 'eager'
+                    assign priority = 'high'
+                    assign first_image_eager = false
+                  endif
+                -%}
+                <li
+                  class="wd-mix-match__item"
+                  data-item
+                  data-product-id="{{ product.id }}"
+                  data-variant-id="{{ variant.id }}"
+                  data-title="{{ product.title | downcase | escape }}"
+                  data-price="{{ variant.price }}"
+                  data-rating="{{ rating_value }}"
+                  data-index="{{ forloop.index }}"
+                >
+                  <script type="application/json" data-product-json>
+                    {
+                      "id": {{ product.id }},
+                      "title": {{ product.title | json }},
+                      "url": {{ product.url | json }},
+                      "portions": {{ portions }},
+                      "single": {{ product.has_only_default_variant }},
+                      "thumb": {% if image != blank %}{{ image | image_url: width: 120 | json }}{% else %}null{% endif %},
+                      "variants": [
+                        {%- for v in product.variants -%}
+                          {%- liquid
+                            assign v_max = 'null'
+                            if v.inventory_management == 'shopify' and v.inventory_policy == 'deny'
+                              assign v_max = v.inventory_quantity | at_least: 0
+                            endif
+                            assign v_img = v.featured_image
+                          -%}
+                          {
+                            "id": {{ v.id }},
+                            "title": {{ v.title | json }},
+                            "price": {{ v.price }},
+                            "compare": {{ v.compare_at_price | default: 0 }},
+                            "available": {{ v.available }},
+                            "max": {{ v_max }},
+                            "image": {%- if v_img != blank -%}
+                              {%- capture v_srcset -%}
+                                {{ v_img | image_url: width: 240 }} 240w, {{ v_img | image_url: width: 360 }} 360w, {{ v_img | image_url: width: 480 }} 480w, {{ v_img | image_url: width: 720 }} 720w
+                              {%- endcapture -%}
+                              { "src": {{ v_img | image_url: width: 480 | json }}, "srcset": {{ v_srcset | json }}, "thumb": {{ v_img | image_url: width: 120 | json }} }
+                            {%- else -%}
+                              null
+                            {%- endif -%}
+                          }{%- unless forloop.last -%},{%- endunless -%}
+                        {%- endfor -%}
+                      ]
+                    }
+                  </script>
+                  <article
+                    class="wd-mix-match__card{% unless product.available %} wd-mix-match__card--sold-out{% endunless %}"
+                    aria-labelledby="{{ card_id }}-title"
+                    style="--wd-mm-card-bg: {{ card_bg }}; --wd-mm-card-text: {{ card_text }};"
+                  >
+                    {%- capture media -%}
+                      {%- if image != blank -%}
+                        {{
+                          image
+                          | image_url: width: 720
+                          | image_tag:
+                            widths: '180, 240, 360, 480, 600, 720',
+                            sizes: img_sizes,
+                            loading: loading,
+                            fetchpriority: priority,
+                            alt: image_alt,
+                            class: 'wd-mix-match__image'
+                        }}
+                      {%- elsif request.design_mode -%}
+                        {{ 'product-1' | placeholder_svg_tag: 'wd-mix-match__placeholder' }}
+                      {%- endif -%}
+                    {%- endcapture -%}
+                    {%- if s.link_products -%}
+                      <a class="wd-mix-match__media" href="{{ product.url }}" tabindex="-1" aria-hidden="true">{{ media }}</a>
+                    {%- else -%}
+                      <div class="wd-mix-match__media">{{ media }}</div>
+                    {%- endif -%}
+
+                    <div class="wd-mix-match__body">
+                      {%- if rating_value != '' -%}
+                        <p class="wd-mix-match__rating">
+                          <span class="wd-mix-match__stars" style="--wd-mm-rating: {{ rating_pct }}%;" aria-hidden="true">
+                            <span class="wd-mix-match__stars-row">
+                              {%- for i in (1..5) -%}<svg focusable="false"><use href="#{{ uid }}-star"/></svg>{%- endfor -%}
+                            </span>
+                            <span class="wd-mix-match__stars-row wd-mix-match__stars-row--fill">
+                              {%- for i in (1..5) -%}<svg focusable="false"><use href="#{{ uid }}-star"/></svg>{%- endfor -%}
+                            </span>
+                          </span>
+                          <span class="wd-mix-match__sr">
+                            {{- t_rating | replace: '[wert]', rating_label | replace: '[max]', rating_max_label | escape -}}
+                          </span>
+                          <span class="wd-mix-match__rating-value" aria-hidden="true">
+                            {{- rating_label -}}
+                            {%- if rating_count != blank %} ({{ rating_count }}){% endif -%}
+                          </span>
+                        </p>
+                      {%- endif -%}
+
+                      <{{ card_tag }} class="wd-mix-match__card-title" id="{{ card_id }}-title">
+                        {%- if s.link_products -%}
+                          <a class="wd-mix-match__card-link" href="{{ product.url }}">{{ product.title | escape }}</a>
+                        {%- else -%}
+                          {{ product.title | escape }}
+                        {%- endif -%}
+                      </{{ card_tag }}>
+
+                      <p class="wd-mix-match__price">
+                        <span class="wd-mix-match__price-current" data-price-current>{{ variant.price | money }}</span>
+                        <s class="wd-mix-match__price-compare" data-price-compare{% unless variant.compare_at_price > variant.price %} hidden{% endunless %}>
+                          {%- if variant.compare_at_price > variant.price %}{{ variant.compare_at_price | money }}{% endif -%}
+                        </s>
+                      </p>
+
+                      {%- if portions > 0 -%}
+                        {%- assign per_portion = variant.price | divided_by: portions | money -%}
+                        <p class="wd-mix-match__unit-price" data-unit-price>{{ t_per_portion | escape | replace: '[preis]', per_portion }}</p>
+                      {%- endif -%}
+
+                      <div class="wd-mix-match__actions">
+                        {%- if product.available -%}
+                          {%- if product.variants.size > 1 -%}
+                            <div class="wd-mix-match__select">
+                              <label class="wd-mix-match__sr" for="{{ card_id }}-variant">
+                                {{- t_variant | escape }}: {{ product.title | escape -}}
+                              </label>
+                              <select class="wd-mix-match__select-input" id="{{ card_id }}-variant" data-variant-select>
+                                {%- for v in product.variants -%}
+                                  <option
+                                    value="{{ v.id }}"
+                                    {% if v.id == variant.id %}selected{% endif %}
+                                    {% unless v.available %}disabled{% endunless %}
+                                  >
+                                    {{- v.title | escape -}}
+                                    {%- unless v.available %} – {{ t_sold_out | escape }}{% endunless -%}
+                                  </option>
+                                {%- endfor -%}
+                              </select>
+                            </div>
+                          {%- endif -%}
+
+                          <div class="wd-mix-match__qty" role="group" aria-label="{{ t_quantity | escape }}: {{ product.title | escape }}" data-qty>
+                            <button
+                              type="button"
+                              class="wd-mix-match__qty-button"
+                              aria-label="{{ t_decrease | escape }}: {{ product.title | escape }}"
+                              data-qty-minus
+                              disabled
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#{{ uid }}-minus"/></svg>
+                            </button>
+                            <output class="wd-mix-match__qty-value" data-qty-value>0</output>
+                            <button
+                              type="button"
+                              class="wd-mix-match__qty-button"
+                              aria-label="{{ t_increase | escape }}: {{ product.title | escape }}"
+                              data-qty-plus
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#{{ uid }}-plus"/></svg>
+                            </button>
+                          </div>
+                        {%- else -%}
+                          <p class="wd-mix-match__sold-out">{{ t_sold_out | escape }}</p>
+                        {%- endif -%}
+                      </div>
+                    </div>
+                  </article>
+                </li>
+              {%- endfor -%}
+            </ul>
+          {%- endif -%}
+        </section>
+      {%- endfor -%}
+      <p class="wd-mix-match__no-results" role="status" data-no-results hidden>{{ t_no_results | escape }}</p>
+    </div>
+  </div>
+
+  {%- comment -%}
+    4 · Sticky bar. Fixed to the viewport while the section is on screen and at least one item is
+    selected; at the end of the section it docks into the reserved space (spacer) and scrolls away with
+    the section, so it never covers the footer. Visibility via IntersectionObserver, no scroll events.
+  {%- endcomment -%}
+  <span class="wd-mix-match__spacer" aria-hidden="true" data-sticky-spacer></span>
+  <span class="wd-mix-match__sentinel" aria-hidden="true" data-sticky-sentinel></span>
+  <div class="wd-mix-match__sticky" role="region" aria-label="{{ t_selection | escape }}" data-sticky hidden>
+    <div class="wd-mix-match__selection" id="{{ uid }}-selection" data-selection hidden>
+      <ul class="wd-mix-match__lines" role="list" data-selection-list></ul>
+    </div>
+    <div class="wd-mix-match__sticky-inner">
+      <div class="wd-mix-match__sticky-progress">
+        <div class="wd-mix-match__sticky-status-row">
+          <p class="wd-mix-match__sticky-status" aria-live="polite" data-sticky-status></p>
+          <p class="wd-mix-match__sticky-active" data-sticky-active hidden></p>
+        </div>
+        {%- if tier_keys.size > 0 -%}
+          <ol class="wd-mix-match__sticky-tiers" role="list" style="--wd-mm-tier-count: {{ tier_keys.size }};" aria-hidden="true">
+            {%- for tier_key in tier_keys -%}
+              {%- liquid
+                assign tier_index = tier_key | split: '-' | last | plus: 0
+                assign tier = section.blocks[tier_index]
+                assign tier_label = tier.settings.label | strip
+                if tier_label == blank
+                  assign tier_label = tier.settings.discount | append: ' %'
+                endif
+              -%}
+              <li class="wd-mix-match__sticky-tier" data-mini-tier data-min="{{ tier.settings.min_qty }}">
+                <span class="wd-mix-match__sticky-tier-label">{{ tier_label | escape }}</span>
+              </li>
+            {%- endfor -%}
+          </ol>
+        {%- endif -%}
+      </div>
+      <div class="wd-mix-match__sticky-summary">
+        <ul class="wd-mix-match__thumbs" role="list" aria-hidden="true" data-thumbs></ul>
+        <button
+          type="button"
+          class="wd-mix-match__sticky-toggle"
+          aria-expanded="false"
+          aria-controls="{{ uid }}-selection"
+          data-selection-toggle
+        >
+          <span>{{ t_selection | escape }}</span>
+          <span class="wd-mix-match__badge" data-selection-count>0</span>
+          <svg class="wd-mix-match__chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+      </div>
+      <div class="wd-mix-match__sticky-prices">
+        <p class="wd-mix-match__sticky-unit" data-sticky-unit hidden></p>
+        <p class="wd-mix-match__sticky-total">
+          <span class="wd-mix-match__sr">{{ t_total | escape }}:</span>
+          <s class="wd-mix-match__sticky-compare" data-total-compare hidden></s>
+          <span class="wd-mix-match__sticky-sum" data-total></span>
+        </p>
+      </div>
+      <button type="button" class="wd-mix-match__cta" data-add>
+        <span class="wd-mix-match__spinner" aria-hidden="true"></span>
+        <span>{{ t_add | escape }}</span>
+      </button>
+      <p class="wd-mix-match__sticky-error" role="alert" data-cart-error hidden></p>
+    </div>
+  </div>
+</wd-mix-match>
+
+{% schema %}
+{
+  "name": "WD · Mix & Match",
+  "tag": "section",
+  "class": "wd-mix-match-section",
+  "disabled_on": {
+    "groups": ["header", "footer"]
+  },
+  "max_blocks": 15,
+  "settings": [
+    {
+      "type": "header",
+      "content": "Inhalt"
+    },
+    {
+      "type": "text",
+      "id": "title",
+      "label": "Titel",
+      "default": "Mix & Match"
+    },
+    {
+      "type": "select",
+      "id": "heading_tag",
+      "label": "Überschrift-Ebene",
+      "default": "h2",
+      "info": "Gruppen und Produkte folgen eine bzw. zwei Ebenen darunter.",
+      "options": [
+        { "value": "h2", "label": "H2" },
+        { "value": "h3", "label": "H3" },
+        { "value": "h4", "label": "H4" },
+        { "value": "p", "label": "Absatz" }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "subtitle",
+      "label": "Untertitel",
+      "default": "Stell dir deine Lieblingssorten zusammen. Je mehr du kombinierst, desto mehr sparst du."
+    },
+    {
+      "type": "checkbox",
+      "id": "link_products",
+      "label": "Produkte verlinken",
+      "default": true,
+      "info": "Bild und Titel führen zur Produktseite."
+    },
+    {
+      "type": "paragraph",
+      "content": "Rabattstufen als Blöcke „Rabattstufe“ anlegen, Produkte als Blöcke „Produktgruppe“ (je eine Kollektion). Die Auswahl wird im Browser gespeichert."
+    },
+    {
+      "type": "select",
+      "id": "after_add",
+      "label": "Nach dem Hinzufügen",
+      "default": "drawer",
+      "info": "Drawer öffnen nutzt den Warenkorb-Drawer bzw. das Popup des Themes. Gibt es keinen, geht es zum Warenkorb.",
+      "options": [
+        { "value": "drawer", "label": "Drawer öffnen" },
+        { "value": "reload", "label": "Seite neu laden" },
+        { "value": "cart", "label": "Zum Warenkorb" }
+      ]
+    },
+    {
+      "type": "header",
+      "content": "So funktioniert's"
+    },
+    {
+      "type": "text",
+      "id": "how_text",
+      "label": "Linktext und Titel",
+      "default": "So funktioniert's",
+      "info": "Leer = Link ausgeblendet."
+    },
+    {
+      "type": "text",
+      "id": "step_1_title",
+      "label": "Schritt 1: Titel",
+      "default": "Sorten wählen"
+    },
+    {
+      "type": "textarea",
+      "id": "step_1_text",
+      "label": "Schritt 1: Text",
+      "default": "Wähle deine Lieblingssorten und lege die Menge fest."
+    },
+    {
+      "type": "text",
+      "id": "step_2_title",
+      "label": "Schritt 2: Titel",
+      "default": "Rabatt sichern"
+    },
+    {
+      "type": "textarea",
+      "id": "step_2_text",
+      "label": "Schritt 2: Text",
+      "default": "Je mehr Artikel du kombinierst, desto höher dein Rabatt."
+    },
+    {
+      "type": "text",
+      "id": "step_3_title",
+      "label": "Schritt 3: Titel",
+      "default": "In den Warenkorb"
+    },
+    {
+      "type": "textarea",
+      "id": "step_3_text",
+      "label": "Schritt 3: Text",
+      "default": "Der Rabatt wird im Warenkorb automatisch abgezogen."
+    },
+    {
+      "type": "header",
+      "content": "Layout"
+    },
+    {
+      "type": "select",
+      "id": "width",
+      "label": "Breite",
+      "default": "page",
+      "options": [
+        { "value": "page", "label": "Seitenbreite" },
+        { "value": "full", "label": "Volle Breite" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "tier_style",
+      "label": "Stil der Stufenleiste",
+      "default": "pill",
+      "options": [
+        { "value": "pill", "label": "Pill" },
+        { "value": "line", "label": "Linie" }
+      ]
+    },
+    {
+      "type": "range",
+      "id": "columns_desktop",
+      "label": "Produkte pro Reihe (Desktop)",
+      "min": 2,
+      "max": 5,
+      "step": 1,
+      "default": 4,
+      "info": "Ab 990 px. Zwischen 750 und 990 px höchstens 3, mobil immer 2."
+    },
+    {
+      "type": "range",
+      "id": "card_max_width",
+      "label": "Maximale Kartenbreite",
+      "min": 200,
+      "max": 480,
+      "step": 10,
+      "unit": "px",
+      "default": 320,
+      "info": "Verhindert riesige Karten bei wenigen Produkten oder voller Breite."
+    },
+    {
+      "type": "select",
+      "id": "grid_align",
+      "label": "Ausrichtung der Karten",
+      "default": "left",
+      "options": [
+        { "value": "left", "label": "Linksbündig" },
+        { "value": "center", "label": "Zentriert" }
+      ]
+    },
+    {
+      "type": "select",
+      "id": "image_ratio",
+      "label": "Bildformat",
+      "default": "square",
+      "options": [
+        { "value": "square", "label": "Quadratisch" },
+        { "value": "portrait", "label": "Hochformat (4:5)" }
+      ]
+    },
+    {
+      "type": "header",
+      "content": "Typografie"
+    },
+    {
+      "type": "select",
+      "id": "heading_font_mode",
+      "label": "Schrift Überschriften",
+      "default": "theme",
+      "info": "Titel, Gruppen, Stufen. Theme-Schrift = Überschriften-Schrift des Themes.",
+      "options": [
+        { "value": "theme", "label": "Theme-Schrift" },
+        { "value": "custom", "label": "Eigene Schrift" }
+      ]
+    },
+    {
+      "type": "font_picker",
+      "id": "heading_font",
+      "label": "Eigene Schrift Überschriften",
+      "default": "assistant_n4",
+      "visible_if": "{{ section.settings.heading_font_mode == 'custom' }}"
+    },
+    {
+      "type": "select",
+      "id": "body_font_mode",
+      "label": "Schrift Text",
+      "default": "theme",
+      "options": [
+        { "value": "theme", "label": "Theme-Schrift" },
+        { "value": "custom", "label": "Eigene Schrift" }
+      ]
+    },
+    {
+      "type": "font_picker",
+      "id": "body_font",
+      "label": "Eigene Schrift Text",
+      "default": "assistant_n4",
+      "visible_if": "{{ section.settings.body_font_mode == 'custom' }}"
+    },
+    {
+      "type": "header",
+      "content": "Farben"
+    },
+    {
+      "type": "color",
+      "id": "color_bg",
+      "label": "Hintergrund",
+      "info": "Leer = transparent (Theme-Hintergrund)."
+    },
+    {
+      "type": "color",
+      "id": "color_text",
+      "label": "Text",
+      "default": "#1A1A1A",
+      "info": "Leer = Textfarbe des Themes. Dunkle Grundfarbe für Karten, Felder und Linien."
+    },
+    {
+      "type": "color",
+      "id": "color_light",
+      "label": "Hell",
+      "default": "#FFFFFF",
+      "info": "Text auf dunklen Karten und Akzent, Hintergrund von Feldern, Popup und Leiste unten."
+    },
+    {
+      "type": "color",
+      "id": "color_accent",
+      "label": "Akzent",
+      "default": "#1F4D3F",
+      "info": "Erreichte Stufe, aktiver Filter, Warenkorb-Button. Die Stufen-Pill wird daraus abgestuft. Die Textfarbe darauf wählt die Section selbst."
+    },
+    {
+      "type": "color",
+      "id": "color_card",
+      "label": "Kartenhintergrund",
+      "default": "#F2EEE6",
+      "info": "Gilt, wenn das Produkt-Metafeld custom.mm_farbe leer ist."
+    },
+    {
+      "type": "color",
+      "id": "color_stars",
+      "label": "Sterne",
+      "default": "#B7791F"
+    },
+    {
+      "type": "paragraph",
+      "content": "Text auf jeder Karte und jeder Stufe ist automatisch „Text“ oder „Hell“, je nachdem was mehr Kontrast hat. „Text“ und „Hell“ sollten untereinander mindestens 4,5:1 erreichen."
+    },
+    {
+      "type": "range",
+      "id": "radius_cards",
+      "label": "Eckenradius Karten",
+      "min": 0,
+      "max": 32,
+      "step": 2,
+      "unit": "px",
+      "default": 16
+    },
+    {
+      "type": "range",
+      "id": "radius_buttons",
+      "label": "Eckenradius Buttons",
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "unit": "px",
+      "default": 30,
+      "info": "30 = rund (Pille)."
+    },
+    {
+      "type": "header",
+      "content": "Abstände"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Abstand oben",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48,
+      "info": "Unter 750 px Breite 75 % davon."
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Abstand unten",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48,
+      "info": "Unter 750 px Breite 75 % davon."
+    }
+  ],
+  "blocks": [
+    {
+      "type": "texts",
+      "name": "Texte",
+      "limit": 1,
+      "settings": [
+        {
+          "type": "paragraph",
+          "content": "Ein geleertes Feld zeigt wieder den Standardtext."
+        },
+        {
+          "type": "header",
+          "content": "Stufen und Gruppen"
+        },
+        {
+          "type": "text",
+          "id": "text_tier_qty",
+          "label": "Menge unter jeder Stufe",
+          "default": "[anzahl] Artikel",
+          "info": "[anzahl] wird ersetzt, z. B. „[anzahl] Dosen“. Auch im Fortschritt der Leiste unten."
+        },
+        {
+          "type": "text",
+          "id": "text_count",
+          "label": "Anzahl je Gruppe",
+          "default": "[anzahl] Sorten",
+          "info": "[anzahl] wird ersetzt."
+        },
+        {
+          "type": "header",
+          "content": "Filter"
+        },
+        {
+          "type": "text",
+          "id": "text_all",
+          "label": "Filter „Alle“",
+          "default": "Alle"
+        },
+        {
+          "type": "text",
+          "id": "text_groups",
+          "label": "Filterleiste (Screenreader)",
+          "default": "Sorten filtern"
+        },
+        {
+          "type": "text",
+          "id": "text_search",
+          "label": "Suche",
+          "default": "Sorte suchen"
+        },
+        {
+          "type": "text",
+          "id": "text_no_results",
+          "label": "Keine Treffer",
+          "default": "Keine Sorten gefunden."
+        },
+        {
+          "type": "text",
+          "id": "text_sort",
+          "label": "Sortierung (Screenreader)",
+          "default": "Sortieren"
+        },
+        {
+          "type": "text",
+          "id": "text_sort_recommended",
+          "label": "Sortierung: Empfohlen",
+          "default": "Empfohlen"
+        },
+        {
+          "type": "text",
+          "id": "text_sort_price_asc",
+          "label": "Sortierung: Preis aufsteigend",
+          "default": "Preis aufsteigend"
+        },
+        {
+          "type": "text",
+          "id": "text_sort_price_desc",
+          "label": "Sortierung: Preis absteigend",
+          "default": "Preis absteigend"
+        },
+        {
+          "type": "text",
+          "id": "text_sort_name",
+          "label": "Sortierung: Name",
+          "default": "Name A–Z"
+        },
+        {
+          "type": "text",
+          "id": "text_sort_rating",
+          "label": "Sortierung: Bewertung",
+          "default": "Beste Bewertung",
+          "info": "Erscheint nur, wenn mindestens ein Produkt eine Bewertung hat."
+        },
+        {
+          "type": "header",
+          "content": "Produktkarte"
+        },
+        {
+          "type": "text",
+          "id": "text_per_portion",
+          "label": "Preis pro Portion",
+          "default": "[preis] pro Portion",
+          "info": "[preis] wird ersetzt. Nur bei Produkten mit Metafeld custom.portionen."
+        },
+        {
+          "type": "text",
+          "id": "text_variant",
+          "label": "Variantenauswahl (Screenreader)",
+          "default": "Variante"
+        },
+        {
+          "type": "text",
+          "id": "text_sold_out",
+          "label": "Ausverkauft",
+          "default": "Ausverkauft"
+        },
+        {
+          "type": "text",
+          "id": "text_rating",
+          "label": "Bewertung (Screenreader)",
+          "default": "Bewertung: [wert] von [max]",
+          "info": "[wert] und [max] werden ersetzt."
+        },
+        {
+          "type": "text",
+          "id": "text_quantity",
+          "label": "Menge (Screenreader)",
+          "default": "Menge"
+        },
+        {
+          "type": "text",
+          "id": "text_decrease",
+          "label": "Minus-Button (Screenreader)",
+          "default": "Menge verringern"
+        },
+        {
+          "type": "text",
+          "id": "text_increase",
+          "label": "Plus-Button (Screenreader)",
+          "default": "Menge erhöhen"
+        },
+        {
+          "type": "header",
+          "content": "Leiste unten"
+        },
+        {
+          "type": "text",
+          "id": "text_progress",
+          "label": "Fortschritt",
+          "default": "Noch [anzahl] bis [stufe]",
+          "info": "[anzahl] (mit „Menge unter jeder Stufe“) und [stufe] werden ersetzt."
+        },
+        {
+          "type": "text",
+          "id": "text_max",
+          "label": "Höchste Stufe erreicht",
+          "default": "Du hast den maximalen Rabatt erreicht!"
+        },
+        {
+          "type": "text",
+          "id": "text_active",
+          "label": "Aktive Stufe (mobil)",
+          "default": "[stufe] aktiv",
+          "info": "[stufe] wird ersetzt. Steht mobil neben dem Fortschritt."
+        },
+        {
+          "type": "text",
+          "id": "text_error",
+          "label": "Fehler ohne Meldung",
+          "default": "Das hat nicht geklappt. Bitte versuche es noch einmal.",
+          "info": "Nur wenn der Warenkorb keine eigene Meldung liefert (z. B. Verbindungsfehler)."
+        },
+        {
+          "type": "text",
+          "id": "text_selection",
+          "label": "Auswahl aufklappen",
+          "default": "Deine Auswahl"
+        },
+        {
+          "type": "text",
+          "id": "text_remove",
+          "label": "Entfernen",
+          "default": "Entfernen"
+        },
+        {
+          "type": "text",
+          "id": "text_total",
+          "label": "Summe (Screenreader)",
+          "default": "Summe"
+        },
+        {
+          "type": "text",
+          "id": "text_add",
+          "label": "Warenkorb-Button",
+          "default": "In den Warenkorb"
+        },
+        {
+          "type": "header",
+          "content": "Popup"
+        },
+        {
+          "type": "text",
+          "id": "text_close",
+          "label": "Schließen (Screenreader)",
+          "default": "Schließen"
+        }
+      ]
+    },
+    {
+      "type": "tier",
+      "name": "Rabattstufe",
+      "limit": 6,
+      "settings": [
+        {
+          "type": "paragraph",
+          "content": "Die Section zählt nur die Auswahl in dieser Section. Der Admin-Rabatt zählt auch Artikel, die schon im Warenkorb liegen."
+        },
+        {
+          "type": "range",
+          "id": "min_qty",
+          "label": "Mindestmenge",
+          "min": 1,
+          "max": 100,
+          "step": 1,
+          "default": 2,
+          "info": "Ab dieser Anzahl Artikel gilt die Stufe. Die Stufen werden automatisch nach Menge sortiert."
+        },
+        {
+          "type": "text",
+          "id": "label",
+          "label": "Label",
+          "default": "10 %",
+          "info": "Leer = Rabatt in % als Label."
+        },
+        {
+          "type": "range",
+          "id": "discount",
+          "label": "Rabatt in % (nur Anzeige)",
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "unit": "%",
+          "default": 10,
+          "info": "Muss mit den automatischen Rabatten im Shopify-Admin übereinstimmen. Verbindlich ist der Admin-Rabatt."
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "name": "Produktgruppe",
+      "limit": 8,
+      "settings": [
+        {
+          "type": "collection",
+          "id": "collection",
+          "label": "Kollektion"
+        },
+        {
+          "type": "text",
+          "id": "heading",
+          "label": "Überschrift",
+          "info": "Leer = Titel der Kollektion."
+        },
+        {
+          "type": "range",
+          "id": "limit",
+          "label": "Maximale Anzahl Produkte",
+          "min": 1,
+          "max": 50,
+          "step": 1,
+          "default": 24
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "WD · Mix & Match",
+      "blocks": [
+        { "type": "texts" },
+        { "type": "tier", "settings": { "min_qty": 2, "label": "10 %", "discount": 10 } },
+        { "type": "tier", "settings": { "min_qty": 3, "label": "15 %", "discount": 15 } },
+        { "type": "tier", "settings": { "min_qty": 4, "label": "20 %", "discount": 20 } },
+        { "type": "group" }
+      ]
+    }
+  ]
+}
+{% endschema %}
