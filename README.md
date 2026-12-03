@@ -5,8 +5,6 @@ Auswahl zusammen und legen sie mit einem Klick in den Warenkorb. Je mehr Artikel
 Rabatt. Die Section zeigt die Rabattstufen an; den Rabatt selbst gibt Shopify über automatische
 Rabatte (keine App, keine Shopify Function).
 
-Getestet in Dawn 16.2.0, Horizon 4.5.0 und Horizon 2.1.6.
-
 ## Funktionen
 
 - Kopf mit Titel, Untertitel, Rabattstufen-Leiste (Stil „Pill“ oder „Linie“) und Dialog „So funktioniert's“
